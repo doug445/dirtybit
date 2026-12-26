@@ -100,7 +100,11 @@ The log of XFS or btrfs is replayed by mounting it. If that is not possible,
 \fBdirtybit\fR leaves the log alone, and it is replayed the next time the drive is
 mounted on a computer that can. \fB\-\-zero\-log\fR throws it away instead.
 .PP
-An F2FS with 16 KiB blocks needs f2fs-tools 1.17 or later.
+An F2FS with 16 KiB blocks needs f2fs-tools 1.17 or later. If the distribution has an
+older one, \fBdirtybit\fR uses the one that asahi-f2fs-tools installs in
+\fI/opt/f2fs\-tools\fR for its \fBf2fsfsck\fR(8). If that is not there either, it offers
+to install it, on systems with \fBdnf\fR(8). It asks first, and never does so with
+\fB\-y\fR, \fB\-n\fR or \fB\-l\fR.
 .SH SAFETY
 The disk of the running system is never touched, even if it is on USB; \fB\-d\fR
 refuses it.

@@ -28,6 +28,13 @@ PAGE=$(getconf PAGESIZE 2>/dev/null || echo 4096)
 ARCH=$(uname -m)
 KREL=$(uname -r)
 
+# F2FS with blocks other than 4K needs this f2fs-tools or any later one. Where
+# the distribution's is older, asahi-f2fs-tools builds one into ASAHI_F2FS, for
+# its own f2fsfsck.
+F2FS_MIN=1.17
+ASAHI_F2FS=/opt/f2fs-tools/sbin
+ASAHI_F2FS_URL=https://github.com/doug445/asahi-f2fs-tools
+
 # ── options ────────────────────────────────────────────────────────────────
 ASSUME_YES=0 DRY_RUN=0 LIST_ONLY=0 REPAIR=0 ZERO_LOG=0 REMOUNT=1
 ALL_REMOVABLE=0 USE_COLOR=auto VERBOSE=0 BATCH_OK=0 SQUATTED=0
@@ -51,6 +58,7 @@ Options
   -l, --list            list detected USB filesystems + state, change nothing
   -n, --dry-run         read-only checks only (mounted filesystems are skipped)
   -y, --yes             no prompts: unmount, repair and escalate automatically
+                        (never installs anything)
   -d, --device DEV      only this device (disk, partition or mapper); repeatable
   -i, --image FILE      check a filesystem/disk image file instead; repeatable
   -a, --all-removable   also include non-USB removable/hot-plug disks (SD, …)
@@ -370,8 +378,8 @@ fs_state() {
             if read_bytes "$dev" 1024 20 && (($(le32 0) == 0xF2F52010)); then
                 v=$(le32 16); ((v >= 9 && v <= 16)) && BS=$((1 << v))
             fi
-            if have dump.f2fs; then
-                out=$(dump.f2fs "$dev" 2>&1 | sed -n 's/.*checkpoint state = //p' | head -n1)
+            if v=$(f2fs_bin dump); then
+                out=$("$v" "$dev" 2>&1 | sed -n 's/.*checkpoint state = //p' | head -n1)
                 if [[ $out == *unmount* ]]; then ST=clean
                 elif [[ -n $out ]]; then ST=dirty ST_NOTE="checkpoint lacks UMOUNT flag"; fi
             fi ;;
@@ -733,20 +741,63 @@ rw_xfs() {
 }
 
 # F2FS -----------------------------------------------------------------------
+# F2FS block size == the page size of the kernel that formatted it, so aarch64
+# 16K-page kernels (Asahi etc.) produce 16K-block F2FS. f2fs-tools before
+# $F2FS_MIN hard-code 4K blocks and cannot read those at all.
+f2fs_new() { # version → 0 if it is $F2FS_MIN or later (1.17.1, 1.18, 2.0 …)
+    [[ $1 == [0-9]* && $(printf '%s\n' "$F2FS_MIN" "$1" | sort -V | head -n1) == "$F2FS_MIN" ]]
+}
+f2fs_bin() { # fsck|dump → path of the one that can read a filesystem with blocks of $BS
+    local d sys
+    sys=$(type -P fsck.f2fs)
+    # The distribution's own comes first: once it is new enough, the other one,
+    # and the offer to install it, are out of use.
+    for d in ${sys:+"${sys%/*}"} "$ASAHI_F2FS"; do
+        [[ -x $d/fsck.f2fs && -x $d/$1.f2fs ]] || continue
+        if [[ -n $BS ]] && ((BS != 4096)); then
+            f2fs_new "$("$d/fsck.f2fs" -V 2>&1 | sed -n 's/.*fsck.f2fs \([0-9][0-9.]*\).*/\1/p' | head -n1)" || continue
+        fi
+        echo "$d/$1.f2fs"; return 0
+    done
+    return 1
+}
+F2FS_FSCK=""
 f2fs_usable() {
-    # F2FS block size == the page size of the kernel that formatted it, so
-    # aarch64 16K-page kernels (Asahi etc.) produce 16K-block F2FS. f2fs-tools
-    # before 1.17 hard-code 4K blocks and cannot read those at all.
-    have fsck.f2fs || { missing_tool f2fs fsck.f2fs; return; }
-    [[ -n $BS ]] && ((BS != 4096)) || return 0
-    local ver maj min
-    ver=$(fsck.f2fs -V 2>&1 | sed -n 's/.*fsck.f2fs \([0-9][0-9.]*\).*/\1/p' | head -n1)
-    IFS=. read -r maj min _ <<<"${ver:-0.0}"
-    if ((${maj:-0} < 1 || (${maj:-0} == 1 && ${min:-0} < 17))); then
-        RMSG="${BS}-byte-block F2FS (made on a $((BS / 1024))K-page kernel) needs f2fs-tools ≥ 1.17; this is ${ver:-unknown} — check it on the aarch64 machine or upgrade f2fs-tools"
-        err "$RMSG"
-        return 3
+    F2FS_FSCK=$(f2fs_bin fsck) && return 0
+    [[ -n $BS ]] && ((BS != 4096)) || { missing_tool f2fs fsck.f2fs; return; }
+    RMSG="${BS}-byte-block F2FS (made on a $((BS / 1024))K-page kernel) needs f2fs-tools ≥ $F2FS_MIN"
+    ((BS == 16384)) && RMSG+=" — asahi-f2fs-tools has it: $ASAHI_F2FS_URL"
+    err "$RMSG"
+    return 3
+}
+offer_asahi_f2fs() { # a 16K-block F2FS was found, and nothing here can read it
+    local user="" home dir v rc
+    if ((DRY_RUN || ASSUME_YES)) || [[ -e /run/ostree-booted ]] || ! have dnf || ! have curl ||
+        [[ ! -r /dev/tty ]] || ! { : </dev/tty; } 2>/dev/null; then return 0; fi   # f2fs_usable says where to get it
+    # its installer runs as a normal user, and calls sudo itself
+    if ((EUID)); then user=$(id -un)
+    else user=${SUDO_USER:-${DOAS_USER:-}}; [[ -n $user || -z ${PKEXEC_UID:-} ]] || user=$(id -un "$PKEXEC_UID"); fi
+    [[ -n $user && $user != root ]] || return 0
+    v=$(timeout 90 dnf -q --assumeno repoquery --latest-limit=1 --qf '%{version}\n' f2fs-tools 2>/dev/null </dev/null | sort -V | tail -n1)
+    if f2fs_new "$v"; then
+        info "f2fs-tools $v can check the 16K-block F2FS: sudo dnf upgrade f2fs-tools, then run $PROG again"
+        return 0
     fi
+    info "the 16K-block F2FS needs f2fs-tools $F2FS_MIN or later, which is not in this system's packages yet"
+    info "asahi-f2fs-tools builds it into ${ASAHI_F2FS%/*} and has f2fsfsck: $ASAHI_F2FS_URL"
+    confirm "Download and install asahi-f2fs-tools now, as $user (about 2 minutes, it uses sudo and dnf)?" || return 0
+    log "installing asahi-f2fs-tools as $user"
+    home=$(getent passwd "$user" | cut -d: -f6)
+    local -a as=(env HOME="$home" USER="$user" LOGNAME="$user")
+    ((EUID)) || as=(runuser -u "$user" -- "${as[@]}")
+    # shellcheck disable=SC2016 # expanded by the shell that is started here
+    dir=$("${as[@]}" mktemp -d /tmp/asahi-f2fs-tools.XXXXXX) &&
+        (cd / && exec "${as[@]}" bash -c 'set -o pipefail
+            curl -fsSL --connect-timeout 20 "$1" | tar xz -C "$2" --strip-components=1 && exec "$2/install.sh"' \
+            _ "$ASAHI_F2FS_URL/archive/refs/heads/main.tar.gz" "$dir" </dev/tty 9>&-)
+    rc=$?
+    [[ -n $dir ]] && "${as[@]}" rm -rf -- "$dir"
+    if ((rc == 0)); then ok "asahi-f2fs-tools installed"; else warn "asahi-f2fs-tools was not installed (exit $rc)"; fi
     return 0
 }
 f2fs_unreadable() { # fsck.f2fs can exit 0 even when it found no superblock
@@ -756,7 +807,7 @@ f2fs_unreadable() { # fsck.f2fs can exit 0 even when it found no superblock
 ro_f2fs() {
     local dev=$1 rc
     f2fs_usable || return
-    run_tool fsck.f2fs -f --dry-run "$dev"; rc=$?
+    run_tool "$F2FS_FSCK" -f --dry-run "$dev"; rc=$?
     f2fs_unreadable && { RMSG="fsck.f2fs could not read the filesystem"; return 1; }
     if ((rc == 0)) && ! grep -q '\[Fail\]' "$LAST_OUT"; then return 0; fi
     RMSG="fsck.f2fs reports problems"
@@ -765,7 +816,7 @@ ro_f2fs() {
 rw_f2fs() {
     local dev=$1 rc
     f2fs_usable || return
-    run_tool fsck.f2fs -f -y "$dev"; rc=$?
+    run_tool "$F2FS_FSCK" -f -y "$dev"; rc=$?
     f2fs_unreadable && { RMSG="fsck.f2fs could not read the filesystem"; return 1; }
     ((rc <= 1)) || { RMSG="fsck.f2fs failed (exit $rc)"; return 1; }
     { ((rc == 1)) || grep -q '\[Fail\]' "$LAST_OUT"; } && R_FIXED=1
@@ -1172,6 +1223,7 @@ main() {
     fi
 
     hdr "Found $n filesystem(s):"
+    local want_f2fs=0
     for ((i = 0; i < n; i++)); do
         local dev=${T_DEV[i]} fs=${T_FS[i]} lab=${T_LABEL[i]} mnt=""
         [[ ${T_KIND[i]} == blk ]] && mnt=$(findmnt -rn -S "$dev" -o TARGET 2>/dev/null | head -n1 | sed 's/\\x20/ /g')
@@ -1188,6 +1240,13 @@ main() {
             case $fs in vfat|msdos) t=fsck.fat ;; exfat) t=fsck.exfat ;; ntfs) t=ntfsfix ;; ext*) t=e2fsck ;; btrfs) t=btrfs ;;
                 xfs) t=xfs_repair ;; f2fs) t=fsck.f2fs ;; hfsplus|hfs) t=fsck.hfsplus ;; jfs) t=fsck.jfs ;; bcachefs) t=bcachefs ;;
                 apfs) t=fsck.apfs ;; reiserfs) t=reiserfsck ;; *) t="" ;; esac
+            if [[ $fs == f2fs ]]; then
+                if f2fs_bin fsck >/dev/null; then t=""
+                elif [[ $BS == 16384 ]]; then
+                    t="" want_f2fs=1
+                    printf '      %smissing f2fs-tools ≥ %s — install: asahi-f2fs-tools, %s%s\n' "$C_R" "$F2FS_MIN" "$ASAHI_F2FS_URL" "$C_0"
+                fi
+            fi
             if [[ -n $t ]] && ! have "$t" && ! { [[ $t == fsck.hfsplus ]] && have fsck.hfs; } &&
                 ! { [[ $t == fsck.apfs ]] && have apfsck; } && ! { [[ $t == fsck.fat ]] && have dosfsck; }; then
                 printf '      %smissing %s — install: %s%s\n' "$C_R" "$t" "$(pkg_hint "$fs")" "$C_0"
@@ -1198,6 +1257,7 @@ main() {
     ((LIST_ONLY)) && exit 0
 
     echo
+    ((want_f2fs)) && offer_asahi_f2fs
     if ((!DRY_RUN)); then
         confirm "Check/repair these $n filesystem(s)? Mounted ones are unmounted first and remounted after." ||
             { info "aborted — nothing changed"; exit 0; }

@@ -193,7 +193,7 @@ dirtybit reads each filesystem's block size and compares it with this kernel's p
 | FS | Typical aarch64 case | Can this kernel mount it? |
 |---|---|---|
 | **btrfs** | `sectorsize 16384`: btrfs-progs older than 6.7 defaulted to the page size, so older Asahi installs have 16K sectors | Read from `/sys/fs/btrfs/features/supported_sectorsizes`. x86 typically lists `4096` only. A 4K btrfs mounts fine on 16K kernels |
-| **F2FS** | **Block size equals the page size of the kernel that formatted it, so it's 16K on Asahi** | Only when block size = page size. A 16K F2FS won't mount on 4K x86, and a 4K F2FS is flagged as "may not mount" on 16K kernels. **`fsck.f2fs` needs f2fs-tools ≥ 1.17** to read a 16K F2FS at all. Older tools have 4K blocks compiled in, so dirtybit skips the volume and says so (exit 4) rather than mis-reading it |
+| **F2FS** | **Block size equals the page size of the kernel that formatted it, so it's 16K on Asahi** | Only when block size = page size. A 16K F2FS won't mount on 4K x86, and a 4K F2FS is flagged as "may not mount" on 16K kernels. **`fsck.f2fs` needs f2fs-tools ≥ 1.17** to read a 16K F2FS at all. Older tools have 4K blocks compiled in: see [below](#16k-f2fs-and-asahi-f2fs-tools) |
 | **XFS** | `-b size=16384` or `65536` | Block size > page size is supported from kernel 6.12 |
 | **ext4** | `-b 16384` or `65536` | Supported where the kernel exposes `/sys/fs/ext4/features/blocksize_gt_pagesize` (recent kernels) |
 | JFS | rare | Block size ≤ page size |
@@ -203,6 +203,17 @@ dirtybit reads each filesystem's block size and compares it with this kernel's p
 
 - **To replay a dirty XFS log or btrfs log tree.** If this kernel can't mount the filesystem, dirtybit says so and leaves the log alone. The log replays the next time the drive is mounted on a matching machine. Pass `--zero-log` only if you accept losing the last few seconds of writes.
 - **To remount the drive afterwards.** If that fails, you're told to replug it on the right machine.
+
+### 16K F2FS and asahi-f2fs-tools
+
+Fedora still ships f2fs-tools 1.16, which can't read a 16K F2FS. dirtybit looks for a checker that can, in this order:
+
+1. The distribution's own `fsck.f2fs`, if it is **1.17 or any later version**.
+2. The one that [asahi-f2fs-tools](https://github.com/doug445/asahi-f2fs-tools) builds in `/opt/f2fs-tools` for its `f2fsfsck` command.
+
+If there is neither and a 16K F2FS is found, dirtybit offers to download and install asahi-f2fs-tools (on systems with dnf; elsewhere it tells you where to get it). It asks first, and never does it with `-y`, `-n` or `-l`. If you say no, or it can't be installed, the volume is skipped (exit 4).
+
+Once your distribution has f2fs-tools 1.17 or later, that one is used, and the offer no longer appears.
 
 To format USB drives that work on both sides, use `mkfs.btrfs -s 4096`, `mkfs.xfs -b size=4096` and `mkfs.ext4 -b 4096`, or simply exFAT.
 
@@ -220,6 +231,7 @@ tests/idempotency-test.sh                    # run 1 repairs; run 2 must find no
                                              # leave every image byte-identical
 tests/container-test.sh mint arch suse fedora   # installer in podman: install twice (2nd = no-op),
                                              # uninstall twice (state == before install)
+tests/f2fs-16k-test.sh                       # 16K F2FS: which checker is used, and the offer to install one
 tests/man-test.sh                            # the man page: formatting, and every option is in it
 ```
 
