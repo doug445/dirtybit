@@ -2,10 +2,10 @@
 # dirtybit installer — Linux Mint / Ubuntu / Debian, Fedora (incl. Fedora Asahi
 # Remix), Asahi ALARM / Arch Linux, openSUSE (Tumbleweed / Leap / Slowroll).
 #
-#   sudo ./install.sh              install program + alias + every missing FS tool
-#   sudo ./install.sh --no-deps    program + alias only
+#   sudo ./install.sh              install program + man page + alias + every missing FS tool
+#   sudo ./install.sh --no-deps    program + man page + alias only
 #   sudo ./install.sh --no-aur     (Arch) don't use paru/yay for AUR-only tools
-#   sudo ./install.sh --uninstall  remove program + alias (packages are kept)
+#   sudo ./install.sh --uninstall  remove program + man page + alias (packages are kept)
 #   sudo ./install.sh --retry-unavailable   re-query packages a previous run
 #                                  found unavailable for this release
 #   ./install.sh --check           just print the filesystem support table
@@ -50,6 +50,8 @@ have() { type -P "$1" >/dev/null 2>&1; }
 BIN=$PREFIX/bin/usb-dirtybit
 LINK=$PREFIX/bin/dirtybit
 DOC=$PREFIX/share/doc/dirtybit
+MAN=$PREFIX/share/man/man8/dirtybit.8
+MANLINK=$PREFIX/share/man/man8/usb-dirtybit.8
 PROFILE=/etc/profile.d/dirtybit.sh
 FISH=/etc/fish/conf.d/dirtybit.fish
 STATE=/var/lib/dirtybit
@@ -199,7 +201,7 @@ remove_hook() {
 if ((UNINSTALL)); then
     say "Uninstalling dirtybit"
     for f in "${RC_FILES[@]}"; do remove_hook "$f"; done
-    for f in "$BIN" "$LINK" "$PROFILE" "$FISH" "$DOC/README.md"; do
+    for f in "$BIN" "$LINK" "$PROFILE" "$FISH" "$DOC/README.md" "$MAN" "$MANLINK"; do
         if [[ -e $f || -L $f ]]; then rm -f -- "$f" && ok "removed $f"; fi
     done
     # files we created from nothing (e.g. Arch /etc/zsh/zshrc) go only if still empty
@@ -343,6 +345,16 @@ else
     note_new "$LINK"; ln -sfn usb-dirtybit "$LINK" && ok "$LINK → usb-dirtybit (works from sudo, scripts, any shell)"
 fi
 [[ -f $HERE/README.md ]] && put_file "$HERE/README.md" "$DOC/README.md" 0644
+if [[ -f $HERE/man/dirtybit.8 ]]; then
+    put_file "$HERE/man/dirtybit.8" "$MAN" 0644
+    if [[ -L $MANLINK && $(readlink -- "$MANLINK") == dirtybit.8 ]]; then
+        same "$MANLINK → dirtybit.8 (unchanged)"
+    else
+        note_new "$MANLINK"; ln -sfn dirtybit.8 "$MANLINK" && ok "$MANLINK → dirtybit.8"
+    fi
+else
+    warn "man/dirtybit.8 not found next to install.sh: the man page was not installed"
+fi
 
 say "Installing the 'dirtybit' alias"
 put_text "$PROFILE" 0644 "# dirtybit — fsck removable USB drives + clear dirty bits (installed by dirtybit/install.sh)

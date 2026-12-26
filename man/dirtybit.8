@@ -1,0 +1,161 @@
+.\" dirtybit - https://github.com/doug445/dirtybit
+.\" Copyright (c) 2026 William MacKinnon <spilled-bowline0j@icloud.com>
+.\" SPDX-License-Identifier: MIT
+.TH DIRTYBIT 8 2026-12-25 "dirtybit" "dirtybit Manual"
+.SH NAME
+dirtybit, usb\-dirtybit \- check USB drives and clear their dirty bits
+.SH SYNOPSIS
+\fBdirtybit\fR [\fIOPTION\fR]... [\fIDEVICE\fR|\fIIMAGE\fR]...
+.SH DESCRIPTION
+A drive that was unplugged without being ejected stays marked as dirty. Windows
+then offers to scan and fix it, macOS mounts it read-only, and Linux logs that it
+was not properly unmounted. \fBdirtybit\fR finds the USB drives, lists the
+filesystems on them, and asks once. It then takes them one at a time:
+.IP \(bu 2
+unmounts the filesystem, if it is mounted;
+.IP \(bu 2
+checks it read-only, with the tool made for it;
+.IP \(bu 2
+repairs it and clears the dirty bit, only if something is wrong;
+.IP \(bu 2
+mounts it again where it was.
+.PP
+Nothing is written to a healthy drive. A second run changes nothing.
+.PP
+Give one or more devices or image files to check only those.
+.PP
+\fBdirtybit\fR and \fBusb\-dirtybit\fR are the same program. It needs root, and gets
+it through \fBsudo\fR(8), \fBdoas\fR(1), \fBrun0\fR(1) or \fBpkexec\fR(1), so start it as
+your normal user. Image files of your own need no root.
+.SH OPTIONS
+.TP
+\fB\-l\fR, \fB\-\-list\fR
+List the filesystems and their state, and change nothing.
+.TP
+\fB\-n\fR, \fB\-\-dry\-run\fR, \fB\-\-check\-only\fR
+Only do the read-only checks. Mounted filesystems are skipped.
+.TP
+\fB\-y\fR, \fB\-\-yes\fR
+Do not ask: unmount, repair, and use the stronger repair where the safe one is not
+enough.
+.TP
+\fB\-d\fR, \fB\-\-device\fR \fIDEV\fR
+Only this disk, partition or mapped device. Can be given more than once.
+.TP
+\fB\-i\fR, \fB\-\-image\fR \fIFILE\fR
+Check an image file of a filesystem or a disk. Can be given more than once.
+.TP
+\fB\-a\fR, \fB\-\-all\-removable\fR
+Also take removable disks that are not on USB, such as an SD card in a built-in
+reader.
+.TP
+\fB\-\-repair\fR
+Allow \fBbtrfs check \-\-repair\fR. A last resort: it can make the damage worse.
+.TP
+\fB\-\-zero\-log\fR, \fB\-\-force\-zero\-log\fR
+Throw away the log of an XFS or btrfs filesystem that this kernel cannot replay.
+The last few seconds of writes are lost.
+.TP
+\fB\-\-no\-remount\fR
+Leave everything unmounted afterwards.
+.TP
+\fB\-\-no\-color\fR, \fB\-\-no\-colour\fR
+Plain output.
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+Say more.
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print the version.
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print a help text.
+.PP
+Short options can be joined: \fB\-ny\fR.
+.SH FILESYSTEMS
+.TP
+Checked and repaired
+FAT, exFAT, NTFS, ext2, ext3, ext4, btrfs, XFS, F2FS, HFS, HFS+, JFS, bcachefs and
+ReiserFS. \fBntfsfix\fR(8) does less than \fBchkdsk\fR: take a badly damaged NTFS
+drive to Windows.
+.TP
+Only checked
+APFS, EROFS and UDF. Linux has no tool to repair them.
+.TP
+Nothing to do
+NILFS2, ISO 9660, squashfs and swap.
+.TP
+Skipped
+Locked LUKS and BitLocker volumes, and members of LVM, RAID or ZFS. Unlock or
+activate them first, and \fBdirtybit\fR checks the filesystem inside.
+.PP
+\fBinstall.sh\fR installs the tool for each of them, if the distribution has it.
+\fB./install.sh \-\-check\fR shows which ones are there.
+.SH PAGE SIZE
+Asahi Linux has a page size of 16 KiB, and most other systems 4 KiB. A filesystem
+made on one cannot always be mounted on the other. It can still be checked and
+repaired, and \fBdirtybit\fR tells you if it cannot be mounted here.
+.PP
+The log of XFS or btrfs is replayed by mounting it. If that is not possible,
+\fBdirtybit\fR leaves the log alone, and it is replayed the next time the drive is
+mounted on a computer that can. \fB\-\-zero\-log\fR throws it away instead.
+.PP
+An F2FS with 16 KiB blocks needs f2fs-tools 1.17 or later.
+.SH SAFETY
+The disk of the running system is never touched, even if it is on USB; \fB\-d\fR
+refuses it.
+.PP
+Without a terminal to ask on, nothing is changed unless \fB\-y\fR is given.
+.SH EXIT STATUS
+.TP
+0
+Everything is clean or was repaired, or you answered no.
+.TP
+1
+Errors remain, or the run failed.
+.TP
+2
+Wrong options.
+.TP
+3
+Nothing to check was found.
+.TP
+4
+At least one filesystem was skipped: a tool is missing, or it is busy, locked, or
+cannot be handled on this kernel.
+.TP
+130
+The run was interrupted.
+.SH ENVIRONMENT
+.TP
+\fBNO_COLOR\fR
+If set, the same as \fB\-\-no\-color\fR.
+.TP
+\fBTMPDIR\fR
+Where to make temporary files. Default: \fI/tmp\fR.
+.SH FILES
+.TP
+\fI/var/log/dirtybit.log\fR
+the log of every run as root
+.TP
+\fI/run/dirtybit.lock\fR
+keeps two runs apart
+.SH EXAMPLES
+.TP
+\fBdirtybit\fR
+Check every USB drive, and repair what needs it.
+.TP
+\fBdirtybit \-l\fR
+See what is there and what is dirty.
+.TP
+\fBdirtybit \-y \-\-no\-remount \-d /dev/sdc\fR
+Repair one drive without questions, ready to unplug.
+.TP
+\fBdirtybit \-n disk.img\fR
+Check an image file without changing it.
+.SH REPORTING BUGS
+https://github.com/doug445/dirtybit/issues
+.SH SEE ALSO
+\fBfsck\fR(8), \fBfsck.fat\fR(8), \fBfsck.exfat\fR(8), \fBntfsfix\fR(8), \fBe2fsck\fR(8),
+\fBbtrfs\-check\fR(8), \fBxfs_repair\fR(8), \fBfsck.f2fs\fR(8), \fBlsblk\fR(8),
+\fBudisksctl\fR(1)

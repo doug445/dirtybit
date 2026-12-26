@@ -41,7 +41,7 @@ sudo ./install.sh
 The installer does the following:
 
 1. **Installs every missing filesystem tool** so that every filesystem below can be checked. Packages already installed are skipped. Packages a release doesn't carry are reported, not treated as errors. On Arch, AUR-only tools (`hfsprogs`, `apfsprogs-git`) go through your `paru` or `yay`, running as you; pass `--no-aur` to skip that. On image-based systems (Silverblue, Aeon, MicroOS) it prints the `rpm-ostree` or `transactional-update` command for you to run instead.
-2. Installs the program as `/usr/local/bin/usb-dirtybit`.
+2. Installs the program as `/usr/local/bin/usb-dirtybit`, with a man page: `man dirtybit`.
 3. Sets up the **`dirtybit` alias** for bash, zsh and fish (`/etc/profile.d/dirtybit.sh`, plus a marked hook in the system `bashrc`/`zshrc` where needed, and `/etc/fish/conf.d/dirtybit.fish`). It also adds a `/usr/local/bin/dirtybit` symlink, so `sudo dirtybit`, scripts and cron work too.
 4. Prints a support table: which checkers are present and which filesystems this kernel can mount.
 
@@ -50,9 +50,9 @@ Re-running the installer is safe and changes nothing that's already in place. If
 Other modes:
 
 ```bash
-sudo ./install.sh --no-deps     # program + alias only
+sudo ./install.sh --no-deps     # program + man page + alias only
 ./install.sh --check            # just the support table
-sudo ./install.sh --uninstall   # remove program + alias (packages stay)
+sudo ./install.sh --uninstall   # remove program + man page + alias (packages stay)
 ```
 
 `dirtybit` elevates itself through `sudo`, `doas`, `run0` or `pkexec`, so run it as your normal user.
@@ -76,7 +76,7 @@ dirtybit --no-remount    leave everything unmounted afterwards (e.g. before unpl
 
 Exit status: `0` everything clean or fixed · `1` errors remain · `2` bad usage · `3` no USB filesystems found · `4` something was skipped (missing tool, busy, locked, or can't be handled on this kernel).
 
-Every run is logged to `/var/log/dirtybit.log`.
+Every run is logged to `/var/log/dirtybit.log`. All options are in `man dirtybit`.
 
 ### Safety
 
@@ -220,6 +220,7 @@ tests/idempotency-test.sh                    # run 1 repairs; run 2 must find no
                                              # leave every image byte-identical
 tests/container-test.sh mint arch suse fedora   # installer in podman: install twice (2nd = no-op),
                                              # uninstall twice (state == before install)
+tests/man-test.sh                            # the man page: formatting, and every option is in it
 ```
 
 ---
@@ -230,6 +231,7 @@ tests/container-test.sh mint arch suse fedora   # installer in podman: install t
 |---|---|
 | `/usr/local/bin/usb-dirtybit` | the program |
 | `/usr/local/bin/dirtybit` | symlink to it |
+| `/usr/local/share/man/man8/dirtybit.8` | the man page, and `usb-dirtybit.8`, a symlink to it |
 | `/etc/profile.d/dirtybit.sh` | `alias dirtybit=…` |
 | `/etc/{bash.bashrc,bash.bashrc.local,zshrc,zsh/zshrc}` | marked `# >>> dirtybit alias >>>` hook, only where the distro doesn't already source profile.d |
 | `/etc/fish/conf.d/dirtybit.fish` | fish alias |
