@@ -16,7 +16,7 @@
 set -u
 shopt -s nullglob
 
-VERSION="1.0.0"
+VERSION="1.1.0"
 PROG="dirtybit"
 SELF=$(readlink -f -- "${BASH_SOURCE[0]}")
 ORIG_ARGS=("$@")

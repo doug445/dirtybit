@@ -8,7 +8,7 @@ It is **idempotent**: a healthy drive is never written to, so running `dirtybit`
 
 ```
 $ dirtybit
-dirtybit 1.0.0 — kernel 7.3.4-300.fc45.x86_64 · x86_64 · page size 4096
+dirtybit 1.1.0 — kernel 7.3.4-300.fc45.x86_64 · x86_64 · page size 4096
 
 Found 2 filesystem(s):
   [1] /dev/sda1          exfat     28.7GiB    "exfatUSB" USB SanDisk 3.2Gen1 [usb]
